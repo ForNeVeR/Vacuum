@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2024 Vacuum contributors <https://github.com/ForNeVeR/Vacuum>
+// SPDX-FileCopyrightText: 2024-2026 Vacuum contributors <https://github.com/ForNeVeR/Vacuum>
 //
 // SPDX-License-Identifier: MIT
 
@@ -62,6 +62,7 @@ type CleanResult = {
     CleanedDate: DateTime option
     ItemsBefore: int
     ItemsAfter: int
+    OldestRemaining: (AbsolutePath * DateTime) option
     FreeDiskSpaceBefore: int64
     FreeDiskSpaceAfter: int64 option
     States: Map<ProcessingStatus, int>
@@ -72,9 +73,33 @@ let private itemCount =
     Directory.enumerateFileSystemEntries >> Seq.length
 
 let private getLastFileAccessDate path =
-    [| File.getCreationTimeUtc; File.getLastWriteTimeUtc |]
-    |> Array.map (fun x -> x path)
-    |> Array.max
+    max (File.getCreationTimeUtc path) (File.getLastWriteTimeUtc path)
+
+let private summarizeRemaining directory reportOldest =
+    let mutable count = 0
+    let mutable oldest = None
+    for path in Directory.enumerateFileSystemEntries directory do
+        count <- count + 1
+        if reportOldest then
+            // A directory is as recent as its most recently touched descendant.
+            // Stop as soon as it cannot be older than the current candidate.
+            let limit =
+                match oldest with
+                | Some (_, date) -> date
+                | None -> DateTime.MaxValue
+            try
+                let mutable touched = getLastFileAccessDate path
+                if touched < limit && not (File.exists path || ReparsePoint.exists path) then
+                    use children = (Directory.enumerateFileSystemEntriesRecursively path).GetEnumerator()
+                    while touched < limit && children.MoveNext() do
+                        touched <- max touched (getLastFileAccessDate children.Current)
+                if touched < limit || Option.isNone oldest then
+                    oldest <- Some (path, touched)
+            with
+            // A remaining item may be inaccessible or disappear during reporting.
+            | :? IOException
+            | :? UnauthorizedAccessException -> ()
+    count, oldest
 
 let private lastTouchedEarlierThan date path =
     getLastFileAccessDate path < date
@@ -220,7 +245,8 @@ let clean({
         |> Map.ofSeq
         |> Map.add ScanError scanErrorCount
 
-    let itemsAfter = itemCount directory
+    let reportOldest = Option.isSome date && cleanMode <> WhatIf
+    let itemsAfter, oldestRemaining = summarizeRemaining directory reportOldest
     let freeDiskSpaceAfter = if cleanMode = WhatIf then None else Some <| NativeFunctions.getFreeDiskSpace diskRoot
     let time = stopwatch.Elapsed
 
@@ -228,6 +254,7 @@ let clean({
       CleanedDate = date
       ItemsBefore = itemsBefore
       ItemsAfter = itemsAfter
+      OldestRemaining = oldestRemaining
       FreeDiskSpaceBefore = freeDiskSpaceBefore
       FreeDiskSpaceAfter = freeDiskSpaceAfter
       States = states

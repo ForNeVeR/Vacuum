@@ -17,6 +17,7 @@ Versioning v2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - Free disk space report is printed after the cleanup.
+- [#94](https://github.com/ForNeVeR/Vacuum/issues/94) Period-based cleanup reports the oldest remaining entry and when it was last touched.
 
 ### Fixed
 - Decimal point is no longer printed for file size in bytes (e.g. `0.00 B` is now just `0 B`).

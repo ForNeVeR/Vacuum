@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2024 Vacuum contributors <https://github.com/ForNeVeR/Vacuum>
+// SPDX-FileCopyrightText: 2024-2026 Vacuum contributors <https://github.com/ForNeVeR/Vacuum>
 //
 // SPDX-License-Identifier: MIT
 
@@ -55,6 +55,9 @@ let main args =
         info $"  Free disk space before cleanup: {presentSpace result.FreeDiskSpaceBefore}"
         if cleanMode <> WhatIf then
             info $"  Items after cleanup: %d{result.ItemsAfter}"
+            match result.OldestRemaining with
+            | Some (path, touched) -> info $"  Oldest remaining item: {path.RawPathString} (last touched {touched:s} UTC)"
+            | None -> ()
             let space = result.FreeDiskSpaceAfter |> Option.map presentSpace |> Option.get
             info $"  Free disk space after cleanup: {space}"
 
