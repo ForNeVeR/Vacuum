@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2024 Vacuum contributors <https://github.com/ForNeVeR/Vacuum>
+// SPDX-FileCopyrightText: 2024-2026 Vacuum contributors <https://github.com/ForNeVeR/Vacuum>
 //
 // SPDX-License-Identifier: MIT
 
@@ -19,12 +19,39 @@ let ``Cleaner removes an outdated file``(): unit =
     use directory = prepareEnvironment [| Temp.CreateFile("file.txt") |]
     let result = clean <| CleanParameters.Normal(directory.Path, Temp.DefaultDateTime.AddDays(1.0))
     Assert.Equal(1, result.States[Recycled])
+    Assert.True(result.OldestRemaining.IsNone)
     Assert.Equal(Array.empty, directory.GetFiles())
+
+[<Fact>]
+let ``Period cleanup reports the oldest entry even if nothing was removed``(): unit =
+    let cutoff = DateTime(2011, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+    use directory = prepareEnvironment [|
+        Temp.CreateFile("newer.txt", cutoff.AddDays(1.0))
+        Temp.CreateFile("oldest.txt", cutoff)
+    |]
+    let result = clean <| CleanParameters.Normal(directory.Path, cutoff)
+    Assert.Equal(2, result.ItemsAfter)
+    Assert.Equal(Some (directory.Path / "oldest.txt", cutoff), result.OldestRemaining)
+
+[<Fact>]
+let ``A recent child keeps an old directory and determines its reported date``(): unit =
+    let cutoff = DateTime(2011, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+    let childDate = cutoff.AddDays(1.0)
+    use directory = prepareEnvironment [|
+        Temp.CreateFile("remove.txt")
+        Temp.CreateFile("folder/recent.txt", childDate)
+        Temp.CreateDirectory("folder")
+        Temp.CreateFile("newer.txt", cutoff.AddDays(2.0))
+    |]
+    let result = clean <| CleanParameters.Normal(directory.Path, cutoff)
+    Assert.Equal(2, result.ItemsAfter)
+    Assert.Equal(Some (directory.Path / "folder", childDate), result.OldestRemaining)
 
 [<Fact>]
 let ``Cleaner doesn't remove anything in WhatIf mode``(): unit =
     use directory = prepareEnvironment [| Temp.CreateFile("file.txt") |]
     let result = clean <| CleanParameters.WhatIf(directory.Path, Temp.DefaultDateTime.AddDays(1.0))
+    Assert.True(result.OldestRemaining.IsNone)
     Assert.False(result.States.ContainsKey Recycled)
     Assert.Equal(1, result.States[WillBeRemoved])
     Assert.Equal([| "file.txt" |], directory.GetFiles())
@@ -37,7 +64,8 @@ let ``Cleaner should always clean the bytes it told to`` () =
         Temp.CreateFile("file1.txt", size = 10L * M)
         Temp.CreateFile("file2.txt", size = 10L * M)
     |]
-    clean <| CleanParameters.Normal(directory.Path, bytesToFree = 15L * M) |> ignore
+    let result = clean <| CleanParameters.Normal(directory.Path, bytesToFree = 15L * M)
+    Assert.True(result.OldestRemaining.IsNone)
     Assert.Equal<string> ([| "file2.txt" |], directory.GetFiles())
 
 [<Fact>]
@@ -46,6 +74,7 @@ let ``Cleaner should not fail on long paths``(): unit =
     use directory = prepareEnvironment [| Temp.CreateFile(fileName, DateTime(2010, 1, 1)) |]
     let stats = clean <| CleanParameters.Normal(directory.Path, DateTime(2011, 1, 1))
     Assert.Equal([| fileName |], directory.GetFiles())
+    Assert.Equal(directory.Path / fileName, fst stats.OldestRemaining.Value)
     Assert.Equal(1, stats.States[Error])
 
 [<Fact>]
